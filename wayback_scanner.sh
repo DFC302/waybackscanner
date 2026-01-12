@@ -267,6 +267,100 @@ create_domain_directory() {
     echo "$domain_dir"
 }
 
+# Run waybackurls for a domain
+# Purpose: Execute waybackurls and save output to temporary file
+# Parameters:
+#   $1: domain - the domain to scan
+#   $2: domain_dir - directory to save output
+#   $3: sanitized_domain - sanitized domain name for file naming
+# Returns: None
+# Side effects: Creates temp file, logs errors on failure
+run_waybackurls() {
+    local domain="$1"
+    local domain_dir="$2"
+    local sanitized_domain="$3"
+    local tmp_file="${domain_dir}/${sanitized_domain}_waybackurls.tmp"
+    local stderr_file=$(mktemp)
+
+    if echo "$domain" | "$WAYBACKURLS_BIN" > "$tmp_file" 2>"$stderr_file"; then
+        local count=$(wc -l < "$tmp_file" 2>/dev/null || echo 0)
+        [[ $VERBOSE -eq 1 ]] && echo "waybackurls completed for $domain: $count URLs found"
+        rm -f "$stderr_file"
+    else
+        local error_msg=$(cat "$stderr_file")
+        log_error "$domain" "waybackurls" "Exit code $?, stderr: $error_msg"
+        rm -f "$stderr_file"
+        # Create empty tmp file to avoid merge errors
+        touch "$tmp_file"
+    fi
+}
+
+# Run gau for a domain
+# Purpose: Execute gau with --subs flag and save output to temporary file
+# Parameters:
+#   $1: domain - the domain to scan
+#   $2: domain_dir - directory to save output
+#   $3: sanitized_domain - sanitized domain name for file naming
+# Returns: None
+# Side effects: Creates temp file, logs errors on failure
+run_gau() {
+    local domain="$1"
+    local domain_dir="$2"
+    local sanitized_domain="$3"
+    local tmp_file="${domain_dir}/${sanitized_domain}_gau.tmp"
+    local stderr_file=$(mktemp)
+
+    if echo "$domain" | "$GAU_BIN" --subs > "$tmp_file" 2>"$stderr_file"; then
+        local count=$(wc -l < "$tmp_file" 2>/dev/null || echo 0)
+        [[ $VERBOSE -eq 1 ]] && echo "gau completed for $domain: $count URLs found"
+        rm -f "$stderr_file"
+    else
+        local error_msg=$(cat "$stderr_file")
+        log_error "$domain" "gau" "Exit code $?, stderr: $error_msg"
+        rm -f "$stderr_file"
+        # Create empty tmp file to avoid merge errors
+        touch "$tmp_file"
+    fi
+}
+
+# Run waymore for a domain
+# Purpose: Execute waymore in URL-only mode and save output to temporary file
+# Parameters:
+#   $1: domain - the domain to scan
+#   $2: domain_dir - directory to save output
+#   $3: sanitized_domain - sanitized domain name for file naming
+# Returns: None
+# Side effects: Creates temp file, logs errors on failure
+run_waymore() {
+    local domain="$1"
+    local domain_dir="$2"
+    local sanitized_domain="$3"
+    local tmp_file="${domain_dir}/${sanitized_domain}_waymore.tmp"
+    local waymore_output="${domain_dir}/${sanitized_domain}_waymore_out.txt"
+    local stderr_file=$(mktemp)
+
+    # Run waymore in URL-only mode with output file
+    if "$WAYMORE_BIN" -i "$domain" -mode U -oU "$waymore_output" > /dev/null 2>"$stderr_file"; then
+        # Copy waymore output to our temp file
+        if [[ -f "$waymore_output" ]]; then
+            cp "$waymore_output" "$tmp_file"
+            rm -f "$waymore_output"
+        else
+            touch "$tmp_file"
+        fi
+
+        local count=$(wc -l < "$tmp_file" 2>/dev/null || echo 0)
+        [[ $VERBOSE -eq 1 ]] && echo "waymore completed for $domain: $count URLs found"
+        rm -f "$stderr_file"
+    else
+        local error_msg=$(cat "$stderr_file")
+        log_error "$domain" "waymore" "Exit code $?, stderr: $error_msg"
+        rm -f "$stderr_file"
+        # Create empty tmp file to avoid merge errors
+        touch "$tmp_file"
+    fi
+}
+
 # Process a single domain with both tools in parallel
 # Purpose: Run waybackurls and gau tools concurrently for a given domain
 #   - Both tools run simultaneously to maximize efficiency
