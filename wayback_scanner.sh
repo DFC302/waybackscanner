@@ -491,87 +491,66 @@ run_xnlinkfinder_for_subdomain() {
     rm -f "$js_list"
 }
 
-# Process a single domain with both tools in parallel
-# Purpose: Run waybackurls and gau tools concurrently for a given domain
-#   - Both tools run simultaneously to maximize efficiency
-#   - Each tool's output is appended to the same file
-#   - Tool failures are logged but don't stop processing
+# Process a single domain with all enabled tools in parallel
+# Purpose: Run enabled URL collection tools concurrently, merge results, extract JS, analyze
 # Parameters:
 #   $1: domain - the domain to process (e.g., "example.com")
 # Returns: None
 # Side effects:
-#   - Creates output file wayback_<sanitized_domain>.txt
-#   - Appends tool output to output file
+#   - Creates domain subdirectory under OUTPUT_DIR
+#   - Creates .all file with merged results
+#   - Creates .jsfiles with extracted JS URLs
+#   - Creates xnl_* files if --jsanalysis enabled
 #   - Logs errors via log_error if tools fail
-#   - Creates/deletes temporary files for stderr capture
 process_domain() {
     local domain="$1"
     local sanitized
-    local output_file
-    local wayback_pid
-    local gau_pid
-    local wayback_status
-    local gau_status
+    local domain_dir
+    local -a pids
+    local pid
 
-    # Convert domain to filename-safe format
+    # Create domain directory
     sanitized=$(sanitize_domain "$domain")
-    output_file="wayback_${sanitized}.txt"
+    domain_dir=$(create_domain_directory "$domain")
 
-    echo "Processing: $domain -> $output_file"
+    echo "Processing: $domain"
 
-    # Run waybackurls in background subprocess
-    # - stdin: domain name piped to tool
-    # - stdout: appended to output file
-    # - stderr: captured in temp file for error logging
-    {
-        local stderr_file=$(mktemp)
-        if echo "$domain" | "$WAYBACKURLS_BIN" >> "$output_file" 2>"$stderr_file"; then
-            # Success: clean up temp stderr file
-            rm -f "$stderr_file"
-        else
-            # Failure: log error with exit code and stderr content
-            local error_msg=$(cat "$stderr_file")
-            log_error "$domain" "waybackurls" "Exit code $?, stderr: $error_msg"
-            rm -f "$stderr_file"
-        fi
-    } &
-    wayback_pid=$!
+    # Launch enabled tools in parallel
+    pids=()
 
-    # Run gau in background subprocess
-    # - stdin: domain name piped to tool
-    # - options: --subs for subdomain enumeration
-    # - stdout: appended to output file
-    # - stderr: captured in temp file for error logging
-    {
-        local stderr_file=$(mktemp)
-        if echo "$domain" | "$GAU_BIN" --subs >> "$output_file" 2>"$stderr_file"; then
-            # Success: clean up temp stderr file
-            rm -f "$stderr_file"
-        else
-            # Failure: log error with exit code and stderr content
-            local error_msg=$(cat "$stderr_file")
-            log_error "$domain" "gau" "Exit code $?, stderr: $error_msg"
-            rm -f "$stderr_file"
-        fi
-    } &
-    gau_pid=$!
-
-    # Wait for both background jobs to complete and capture exit codes
-    # This ensures both tools finish before moving to next domain
-    wait "$wayback_pid"
-    wayback_status=$?
-
-    wait "$gau_pid"
-    gau_status=$?
-
-    # Sort and deduplicate the output file to remove duplicate URLs
-    # This handles cases where both tools return the same URLs
-    local result_count=0
-    if [[ -f "$output_file" ]]; then
-        sort -u "$output_file" -o "$output_file"
-        result_count=$(wc -l < "$output_file")
+    # Check if tool is enabled and available, then run it
+    if [[ " ${ENABLED_TOOLS[@]} " =~ " waybackurls " ]] && [[ -n "$WAYBACKURLS_BIN" ]]; then
+        run_waybackurls "$domain" "$domain_dir" "$sanitized" &
+        pids+=($!)
     fi
 
+    if [[ " ${ENABLED_TOOLS[@]} " =~ " gau " ]] && [[ -n "$GAU_BIN" ]]; then
+        run_gau "$domain" "$domain_dir" "$sanitized" &
+        pids+=($!)
+    fi
+
+    if [[ " ${ENABLED_TOOLS[@]} " =~ " waymore " ]] && [[ -n "$WAYMORE_BIN" ]]; then
+        run_waymore "$domain" "$domain_dir" "$sanitized" &
+        pids+=($!)
+    fi
+
+    # Wait for all tools to complete
+    for pid in "${pids[@]}"; do
+        wait "$pid"
+    done
+
+    # Merge and deduplicate results
+    merge_and_deduplicate "$domain_dir" "$sanitized" "$domain"
+
+    # Extract JS files
+    extract_js_files "$domain_dir" "$sanitized" "$domain"
+
+    # Optional: JS analysis
+    analyze_js_files "$domain_dir" "$sanitized" "$domain"
+
+    # Final completion message
+    local all_file="${domain_dir}/wayback_${sanitized}.all"
+    local result_count=$(wc -l < "$all_file" 2>/dev/null || echo 0)
     echo "Completed: $domain ($result_count unique URLs found)"
 }
 
