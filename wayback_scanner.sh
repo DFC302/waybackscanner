@@ -236,6 +236,37 @@ sanitize_domain() {
     echo "${domain//./_}"
 }
 
+# Extract domain/host from a URL
+# Purpose: Parse the host portion from a full URL
+# Parameters:
+#   $1: url - full URL (e.g., "https://api.example.com/file.js?v=1")
+# Returns: Outputs domain/host (e.g., "api.example.com")
+# Side effects: None
+# Example: extract_domain_from_url "https://api.example.com/path" outputs "api.example.com"
+extract_domain_from_url() {
+    local url="$1"
+    # Extract host portion: https://api.example.com/path -> api.example.com
+    echo "$url" | sed -E 's|^[^/]*//([^/]+).*|\1|'
+}
+
+# Create output directory structure for a domain
+# Purpose: Set up organized directory for domain-specific results
+# Parameters:
+#   $1: domain - the domain being processed
+# Returns: Outputs the created directory path
+# Side effects: Creates directory structure under OUTPUT_DIR
+create_domain_directory() {
+    local domain="$1"
+    local sanitized
+    local domain_dir
+
+    sanitized=$(sanitize_domain "$domain")
+    domain_dir="${OUTPUT_DIR}/${sanitized}"
+
+    mkdir -p "$domain_dir"
+    echo "$domain_dir"
+}
+
 # Process a single domain with both tools in parallel
 # Purpose: Run waybackurls and gau tools concurrently for a given domain
 #   - Both tools run simultaneously to maximize efficiency
