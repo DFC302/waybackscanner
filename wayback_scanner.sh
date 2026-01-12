@@ -411,6 +411,86 @@ extract_js_files() {
     [[ $VERBOSE -eq 1 ]] && echo "Extracted $js_count JS files for $domain"
 }
 
+# Analyze JavaScript files with xnLinkFinder
+# Purpose: Group JS files by subdomain and run xnLinkFinder separately for each
+# Parameters:
+#   $1: domain_dir - directory containing .jsfiles
+#   $2: sanitized_domain - sanitized domain name for file naming
+#   $3: domain - original domain name for display
+# Returns: None
+# Side effects: Creates xnl_*_output.txt and xnl_*_parameters.txt files
+analyze_js_files() {
+    local domain_dir="$1"
+    local sanitized_domain="$2"
+    local domain="$3"
+    local js_file="${domain_dir}/wayback_${sanitized_domain}.jsfiles"
+
+    # Skip if --jsanalysis not enabled or no JS files found
+    [[ $JSANALYSIS -eq 0 ]] && return
+    [[ ! -s "$js_file" ]] && return
+
+    # Group JS URLs by subdomain
+    declare -A domain_files
+    local url
+    local subdomain
+    local sanitized_sub
+
+    while IFS= read -r url; do
+        subdomain=$(extract_domain_from_url "$url")
+        sanitized_sub=$(sanitize_domain "$subdomain")
+
+        # Append URL to subdomain-specific temp file
+        echo "$url" >> "${domain_dir}/js_${sanitized_sub}.tmp"
+        domain_files["$sanitized_sub"]="$subdomain"
+    done < "$js_file"
+
+    # Run xnLinkFinder separately for each subdomain
+    for sanitized_sub in "${!domain_files[@]}"; do
+        run_xnlinkfinder_for_subdomain "$sanitized_sub" "${domain_files[$sanitized_sub]}" "$domain_dir"
+    done
+}
+
+# Run xnLinkFinder for a specific subdomain's JS files
+# Purpose: Execute xnLinkFinder with proper scope filter
+# Parameters:
+#   $1: sanitized_sub - sanitized subdomain name
+#   $2: subdomain - original subdomain name
+#   $3: domain_dir - directory containing JS files
+# Returns: None
+# Side effects: Creates output and parameters files, removes temp file
+run_xnlinkfinder_for_subdomain() {
+    local sanitized_sub="$1"
+    local subdomain="$2"
+    local domain_dir="$3"
+    local js_list="${domain_dir}/js_${sanitized_sub}.tmp"
+    local output_file="${domain_dir}/xnl_${sanitized_sub}_output.txt"
+    local params_file="${domain_dir}/xnl_${sanitized_sub}_parameters.txt"
+    local stderr_file=$(mktemp)
+
+    # Run xnLinkFinder with scope filter
+    if "$XNLINKFINDER_BIN" -i "$js_list" \
+                          -sf "$subdomain" \
+                          -o "$output_file" \
+                          -op "$params_file" \
+                          2>"$stderr_file"; then
+
+        # Verbose output
+        if [[ $VERBOSE -eq 1 ]]; then
+            local endpoint_count=$(wc -l < "$output_file" 2>/dev/null || echo 0)
+            local param_count=$(wc -l < "$params_file" 2>/dev/null || echo 0)
+            echo "xnLinkFinder [$subdomain]: $endpoint_count endpoints, $param_count parameters"
+        fi
+        rm -f "$stderr_file"
+    else
+        local error_msg=$(cat "$stderr_file")
+        log_error "$subdomain" "xnLinkFinder" "Exit code $?, stderr: $error_msg"
+        rm -f "$stderr_file"
+    fi
+
+    # Cleanup temp file
+    rm -f "$js_list"
+}
+
 # Process a single domain with both tools in parallel
 # Purpose: Run waybackurls and gau tools concurrently for a given domain
 #   - Both tools run simultaneously to maximize efficiency
