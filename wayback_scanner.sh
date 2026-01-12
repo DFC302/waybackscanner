@@ -19,15 +19,13 @@ set -o pipefail
 # Configuration
 readonly MAX_CONCURRENT_DOMAINS=2
 readonly ERROR_LOG="wayback_errors.log"
-readonly WAYBACKURLS_BIN="$HOME/go/bin/waybackurls"
-readonly GAU_BIN="$HOME/go/bin/gau"
 
 # New configuration variables
 OUTPUT_DIR="./results"
 VERBOSE=0
 JSANALYSIS=0
 DISABLE_TOOLS=""
-ENABLED_TOOLS=("waybackurls" "gau")
+ENABLED_TOOLS=("waybackurls" "gau" "waymore")
 
 # Parse command line arguments
 # Purpose: Process optional flags for output directory, verbose mode, tool disabling, and JS analysis
@@ -66,6 +64,23 @@ parse_arguments() {
     done
 }
 
+# Find tool binary in PATH
+# Purpose: Locate executable for a given tool name
+# Parameters:
+#   $1: tool_name - name of the tool to find (e.g., "waybackurls")
+# Returns: Outputs full path to tool if found, empty string otherwise
+# Side effects: None
+find_tool() {
+    local tool_name="$1"
+    command -v "$tool_name" 2>/dev/null || echo ""
+}
+
+# Discover tool binaries in PATH
+WAYBACKURLS_BIN=$(find_tool "waybackurls")
+GAU_BIN=$(find_tool "gau")
+WAYMORE_BIN=$(find_tool "waymore")
+XNLINKFINDER_BIN=$(find_tool "xnLinkFinder")
+
 # Usage message
 usage() {
     cat <<EOF
@@ -83,33 +98,109 @@ Configuration:
 EOF
 }
 
-# Validate required tools are installed
-# Purpose: Check that both waybackurls and gau binaries exist and are executable
-# Parameters: None (uses global WAYBACKURLS_BIN and GAU_BIN)
-# Returns: Exits with code 1 if any tool is missing, otherwise continues
-# Side effects: Prints validation status to stdout/stderr
+# Validate required tools are installed based on enabled flags
+# Purpose: Check that tools are available and handle --disable flag
+# Parameters: None (uses global DISABLE_TOOLS, JSANALYSIS)
+# Returns: Exits with code 1 if validation fails
+# Side effects:
+#   - Modifies ENABLED_TOOLS array based on --disable flag
+#   - Prints validation status to stdout/stderr
 validate_tools() {
-    local missing=0
+    local -a disabled_array
+    local -a final_enabled=()
+    local tool
+    local missing_tools=()
+    local available_count=0
 
-    # Check waybackurls binary exists and is executable
-    if [[ ! -x "$WAYBACKURLS_BIN" ]]; then
-        echo "ERROR: waybackurls not found at $WAYBACKURLS_BIN" >&2
-        missing=1
+    # Parse --disable flag (comma-separated list)
+    if [[ -n "$DISABLE_TOOLS" ]]; then
+        IFS=',' read -ra disabled_array <<< "$DISABLE_TOOLS"
+
+        # Validate disabled tool names
+        for tool in "${disabled_array[@]}"; do
+            if [[ ! " ${ENABLED_TOOLS[@]} " =~ " ${tool} " ]]; then
+                echo "ERROR: Invalid tool name in --disable: $tool" >&2
+                echo "Valid options: waybackurls, gau, waymore" >&2
+                exit 1
+            fi
+        done
+
+        # Remove disabled tools from enabled list
+        for tool in "${ENABLED_TOOLS[@]}"; do
+            if [[ ! " ${disabled_array[@]} " =~ " ${tool} " ]]; then
+                final_enabled+=("$tool")
+            fi
+        done
+        ENABLED_TOOLS=("${final_enabled[@]}")
     fi
 
-    # Check gau binary exists and is executable
-    if [[ ! -x "$GAU_BIN" ]]; then
-        echo "ERROR: gau not found at $GAU_BIN" >&2
-        missing=1
-    fi
-
-    # Exit if any tools are missing
-    if (( missing )); then
-        echo "ERROR: Missing required tools. Please install them first." >&2
+    # Check if at least one tool is enabled
+    if [[ ${#ENABLED_TOOLS[@]} -eq 0 ]]; then
+        echo "ERROR: At least one URL collection tool must be enabled" >&2
+        echo "Cannot disable all tools (waybackurls, gau, waymore)" >&2
         exit 1
     fi
 
-    echo "Tools validated: waybackurls and gau found"
+    # Validate each enabled tool exists
+    for tool in "${ENABLED_TOOLS[@]}"; do
+        case "$tool" in
+            waybackurls)
+                if [[ -n "$WAYBACKURLS_BIN" ]]; then
+                    ((available_count++))
+                else
+                    missing_tools+=("waybackurls")
+                fi
+                ;;
+            gau)
+                if [[ -n "$GAU_BIN" ]]; then
+                    ((available_count++))
+                else
+                    missing_tools+=("gau")
+                fi
+                ;;
+            waymore)
+                if [[ -n "$WAYMORE_BIN" ]]; then
+                    ((available_count++))
+                else
+                    missing_tools+=("waymore")
+                fi
+                ;;
+        esac
+    done
+
+    # Error if no enabled tools are available
+    if [[ $available_count -eq 0 ]]; then
+        echo "ERROR: No URL collection tools found" >&2
+        echo "Enabled tools: ${ENABLED_TOOLS[*]}" >&2
+        echo "Please install at least one of: ${ENABLED_TOOLS[*]}" >&2
+        exit 1
+    fi
+
+    # Validate xnLinkFinder if --jsanalysis is enabled
+    if [[ $JSANALYSIS -eq 1 ]]; then
+        if [[ -z "$XNLINKFINDER_BIN" ]]; then
+            echo "ERROR: xnLinkFinder required for --jsanalysis but not found in PATH" >&2
+            exit 1
+        fi
+    fi
+
+    # Warn about missing tools but continue
+    if [[ ${#missing_tools[@]} -gt 0 ]]; then
+        echo "WARNING: Some tools not found: ${missing_tools[*]}" >&2
+    fi
+
+    # Display which tools will be used
+    local -a available_tools=()
+    for tool in "${ENABLED_TOOLS[@]}"; do
+        case "$tool" in
+            waybackurls) [[ -n "$WAYBACKURLS_BIN" ]] && available_tools+=("waybackurls") ;;
+            gau) [[ -n "$GAU_BIN" ]] && available_tools+=("gau") ;;
+            waymore) [[ -n "$WAYMORE_BIN" ]] && available_tools+=("waymore") ;;
+        esac
+    done
+
+    echo "Tools validated: ${available_tools[*]}"
+    [[ $JSANALYSIS -eq 1 ]] && echo "JS analysis enabled: xnLinkFinder"
 }
 
 # Log error with timestamp to error log file
