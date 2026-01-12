@@ -18,10 +18,10 @@ set -o pipefail
 
 # Configuration
 readonly MAX_CONCURRENT_DOMAINS=2
-readonly ERROR_LOG="wayback_errors.log"
 
 # New configuration variables
 OUTPUT_DIR="./results"
+ERROR_LOG="wayback_errors.log"
 VERBOSE=0
 JSANALYSIS=0
 DISABLE_TOOLS=""
@@ -84,17 +84,54 @@ XNLINKFINDER_BIN=$(find_tool "xnLinkFinder")
 # Usage message
 usage() {
     cat <<EOF
-Usage: cat domains.txt | $0
-   or: $0 < domains.txt
+Usage: cat domains.txt | $0 [OPTIONS]
+   or: $0 [OPTIONS] < domains.txt
 
-Process domains with waybackurls and gau in parallel.
-Outputs saved to wayback_<domain>.txt files.
-Errors logged to wayback_errors.log.
+Multi-tool wayback scanner with organized output and optional JS analysis.
+
+Options:
+  --output-dir <path>     Store results in directory (default: ./results)
+                         Creates subdirectory per domain with organized output
+
+  --verbose              Show detailed progress and per-tool statistics
+                         Displays URL counts as each tool completes
+
+  --disable <tools>      Comma-separated list of tools to disable
+                         Options: waybackurls, gau, waymore
+                         At least one tool must remain enabled
+
+  --jsanalysis          Analyze JS files with xnLinkFinder
+                         Extracts .js files and discovers endpoints/parameters
+                         Groups analysis by subdomain with scoped results
+
+  -h, --help            Show this help message
+
+Examples:
+  # Basic usage with all tools, output to ./results
+  cat domains.txt | $0
+
+  # Verbose output with custom directory
+  cat domains.txt | $0 --verbose --output-dir ~/recon/targets
+
+  # Disable waymore, enable JS analysis
+  cat domains.txt | $0 --disable waymore --jsanalysis
+
+  # Only use waybackurls with JS analysis
+  cat domains.txt | $0 --disable gau,waymore --jsanalysis --verbose
+
+Output Structure:
+  \$OUTPUT_DIR/
+    ├── example_com/
+    │   ├── wayback_example_com.all          # All unique URLs
+    │   ├── wayback_example_com.jsfiles      # Extracted JS URLs
+    │   ├── xnl_api_example_com_output.txt   # [if --jsanalysis]
+    │   └── xnl_api_example_com_parameters.txt
+    └── wayback_errors.log                    # Error log
 
 Configuration:
   - Max concurrent domains: $MAX_CONCURRENT_DOMAINS
-  - waybackurls: $WAYBACKURLS_BIN
-  - gau: $GAU_BIN
+  - Tools: waybackurls, gau, waymore (discoverable in PATH)
+  - JS analysis: xnLinkFinder (if --jsanalysis enabled)
 EOF
 }
 
@@ -622,32 +659,37 @@ process_domains_parallel() {
 
 # Main execution entry point
 # Purpose: Orchestrate the entire scanning process
-#   1. Check for help flag
+#   1. Parse command line arguments
 #   2. Validate required tools are available
-#   3. Process domains from stdin with controlled parallelism
-#   4. Report completion and error log location
+#   3. Create output directory structure
+#   4. Process domains from stdin with controlled parallelism
+#   5. Report completion and error log location
 # Parameters: $@ - command line arguments
-# Returns: 0 on success, 1 if tools are missing
+# Returns: 0 on success, 1 if validation fails
 main() {
+    # Parse command line arguments
     parse_arguments "$@"
 
-    # Show help message if user requested it
-    if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
-        usage
-        exit 0
-    fi
-
-    # Validate waybackurls and gau are installed and executable
-    # This will exit with code 1 if any required tool is missing
+    # Validate required tools are installed and enabled
     validate_tools
 
+    # Create output directory if it doesn't exist
+    mkdir -p "$OUTPUT_DIR"
+
+    # Move error log to output directory
+    ERROR_LOG="${OUTPUT_DIR}/wayback_errors.log"
+
     # Read domains from stdin and process with controlled concurrency
-    # - Max 2 domains processed simultaneously
-    # - Each domain runs waybackurls and gau in parallel
-    # - Errors are logged but processing continues
     process_domains_parallel
 
-    echo "Scan complete. Check wayback_*.txt files for results."
+    echo ""
+    echo "Scan complete. Results saved to: $OUTPUT_DIR"
+    echo "Check subdirectories for per-domain results:"
+    echo "  - wayback_<domain>.all         All unique URLs"
+    echo "  - wayback_<domain>.jsfiles     Extracted JS files"
+    [[ $JSANALYSIS -eq 1 ]] && echo "  - xnl_<subdomain>_output.txt  Endpoints from xnLinkFinder"
+    [[ $JSANALYSIS -eq 1 ]] && echo "  - xnl_<subdomain>_parameters.txt  Parameters from xnLinkFinder"
+    echo ""
 
     # Inform user of error log if any errors occurred
     [[ -f "$ERROR_LOG" ]] && echo "Errors logged to: $ERROR_LOG"
