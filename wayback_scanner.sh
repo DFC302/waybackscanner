@@ -19,13 +19,15 @@ set -o pipefail
 # Configuration
 readonly MAX_CONCURRENT_DOMAINS=2
 readonly ERROR_LOG="wayback_errors.log"
+readonly WAYBACKURLS_BIN="$HOME/go/bin/waybackurls"
+readonly GAU_BIN="$HOME/go/bin/gau"
 
 # New configuration variables
 OUTPUT_DIR="./results"
 VERBOSE=0
 JSANALYSIS=0
 DISABLE_TOOLS=""
-ENABLED_TOOLS=("waybackurls" "gau" "waymore")
+ENABLED_TOOLS=("waybackurls" "gau")
 
 # Parse command line arguments
 # Purpose: Process optional flags for output directory, verbose mode, tool disabling, and JS analysis
@@ -302,6 +304,8 @@ process_domains_parallel() {
 # Parameters: $@ - command line arguments
 # Returns: 0 on success, 1 if tools are missing
 main() {
+    parse_arguments "$@"
+
     # Show help message if user requested it
     if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
         usage
