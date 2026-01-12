@@ -18,9 +18,51 @@ set -o pipefail
 
 # Configuration
 readonly MAX_CONCURRENT_DOMAINS=2
-readonly WAYBACKURLS_BIN="$HOME/go/bin/waybackurls"
-readonly GAU_BIN="$HOME/go/bin/gau"
 readonly ERROR_LOG="wayback_errors.log"
+
+# New configuration variables
+OUTPUT_DIR="./results"
+VERBOSE=0
+JSANALYSIS=0
+DISABLE_TOOLS=""
+ENABLED_TOOLS=("waybackurls" "gau" "waymore")
+
+# Parse command line arguments
+# Purpose: Process optional flags for output directory, verbose mode, tool disabling, and JS analysis
+# Parameters: $@ - all command line arguments
+# Returns: Sets global variables OUTPUT_DIR, VERBOSE, JSANALYSIS, DISABLE_TOOLS
+# Side effects: Exits with usage message if invalid arguments provided
+parse_arguments() {
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --output-dir)
+                OUTPUT_DIR="$2"
+                shift 2
+                ;;
+            --verbose)
+                VERBOSE=1
+                shift
+                ;;
+            --jsanalysis)
+                JSANALYSIS=1
+                shift
+                ;;
+            --disable)
+                DISABLE_TOOLS="$2"
+                shift 2
+                ;;
+            -h|--help)
+                usage
+                exit 0
+                ;;
+            *)
+                echo "ERROR: Unknown option: $1" >&2
+                usage
+                exit 1
+                ;;
+        esac
+    done
+}
 
 # Usage message
 usage() {
