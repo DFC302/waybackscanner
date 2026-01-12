@@ -287,8 +287,9 @@ run_waybackurls() {
         [[ $VERBOSE -eq 1 ]] && echo "waybackurls completed for $domain: $count URLs found"
         rm -f "$stderr_file"
     else
+        local exit_code=$?
         local error_msg=$(cat "$stderr_file")
-        log_error "$domain" "waybackurls" "Exit code $?, stderr: $error_msg"
+        log_error "$domain" "waybackurls" "Exit code $exit_code, stderr: $error_msg"
         rm -f "$stderr_file"
         # Create empty tmp file to avoid merge errors
         touch "$tmp_file"
@@ -315,8 +316,9 @@ run_gau() {
         [[ $VERBOSE -eq 1 ]] && echo "gau completed for $domain: $count URLs found"
         rm -f "$stderr_file"
     else
+        local exit_code=$?
         local error_msg=$(cat "$stderr_file")
-        log_error "$domain" "gau" "Exit code $?, stderr: $error_msg"
+        log_error "$domain" "gau" "Exit code $exit_code, stderr: $error_msg"
         rm -f "$stderr_file"
         # Create empty tmp file to avoid merge errors
         touch "$tmp_file"
@@ -353,9 +355,10 @@ run_waymore() {
         [[ $VERBOSE -eq 1 ]] && echo "waymore completed for $domain: $count URLs found"
         rm -f "$stderr_file"
     else
+        local exit_code=$?
         local error_msg=$(cat "$stderr_file")
-        log_error "$domain" "waymore" "Exit code $?, stderr: $error_msg"
-        rm -f "$stderr_file"
+        log_error "$domain" "waymore" "Exit code $exit_code, stderr: $error_msg"
+        rm -f "$stderr_file" "$waymore_output"
         # Create empty tmp file to avoid merge errors
         touch "$tmp_file"
     fi
