@@ -364,6 +364,53 @@ run_waymore() {
     fi
 }
 
+# Merge and deduplicate results from all tools
+# Purpose: Combine all tool outputs into a single deduplicated file
+# Parameters:
+#   $1: domain_dir - directory containing temp files
+#   $2: sanitized_domain - sanitized domain name for file naming
+#   $3: domain - original domain name for display
+# Returns: None
+# Side effects: Creates .all file, removes .tmp files
+merge_and_deduplicate() {
+    local domain_dir="$1"
+    local sanitized_domain="$2"
+    local domain="$3"
+    local all_file="${domain_dir}/wayback_${sanitized_domain}.all"
+
+    # Concatenate all tmp files, sort, and deduplicate
+    cat "${domain_dir}/"*_*.tmp 2>/dev/null | sort -u > "$all_file"
+
+    # Cleanup tmp files
+    rm -f "${domain_dir}/"*_*.tmp
+
+    local count=$(wc -l < "$all_file" 2>/dev/null || echo 0)
+    [[ $VERBOSE -eq 1 ]] && echo "Merged and deduplicated: $count unique URLs"
+}
+
+# Extract JavaScript files from all URLs
+# Purpose: Filter URLs to find only .js files (including those with query params)
+# Parameters:
+#   $1: domain_dir - directory containing .all file
+#   $2: sanitized_domain - sanitized domain name for file naming
+#   $3: domain - original domain name for display
+# Returns: None
+# Side effects: Creates .jsfiles file
+extract_js_files() {
+    local domain_dir="$1"
+    local sanitized_domain="$2"
+    local domain="$3"
+    local all_file="${domain_dir}/wayback_${sanitized_domain}.all"
+    local js_file="${domain_dir}/wayback_${sanitized_domain}.jsfiles"
+
+    # Extract URLs ending in .js or .js? (with query params)
+    # Pattern: \.js(\?|$) matches .js at end or .js followed by ?
+    grep -E '\.js(\?|$)' "$all_file" > "$js_file" 2>/dev/null || touch "$js_file"
+
+    local js_count=$(wc -l < "$js_file" 2>/dev/null || echo 0)
+    [[ $VERBOSE -eq 1 ]] && echo "Extracted $js_count JS files for $domain"
+}
+
 # Process a single domain with both tools in parallel
 # Purpose: Run waybackurls and gau tools concurrently for a given domain
 #   - Both tools run simultaneously to maximize efficiency
